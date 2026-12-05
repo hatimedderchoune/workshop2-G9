@@ -1,0 +1,150 @@
+<html xmlns:th="http://www.thymeleaf.org">
+
+<div class="lesson-page-wrapper">
+    <div class="adoc-content" th:replace="~{doc:lessons/missingac/documentation/missing-function-ac-01-intro.adoc}"></div>
+</div>
+
+<div class="lesson-page-wrapper">
+    <link rel="stylesheet" type="text/css" th:href="@{/lesson_css/ac.css}"/>
+    <div class="adoc-content" th:replace="~{doc:lessons/missingac/documentation/missing-function-ac-02-client-controls.adoc}"></div>
+
+    <div class="attack-container">
+        <nav class="navbar navbar-expand lesson-navbar">
+            <div class="container-fluid">
+
+                <a class="navbar-brand" href="#">WebGoat</a>
+
+                <div class="collapse navbar-collapse" id="alignment-example">
+
+                    <ul class="navbar-nav">
+                        <li class="nav-item dropdown">
+                            <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false">Account</a>
+                            <ul class="dropdown-menu" aria-labelledby="about-us">
+                                <li><a class="dropdown-item" href="#">My Profile</a></li>
+                                <li><a class="dropdown-item" href="#">Privacy/Security</a></li>
+                                <li><a class="dropdown-item" href="#">Log Out</a></li>
+                            </ul>
+                        </li>
+                        <li class="nav-item dropdown">
+                            <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false">Messages</a>
+                            <ul class="dropdown-menu" aria-labelledby="messages">
+                                <li><a class="dropdown-item" href="#">Unread Messages (3)</a></li>
+                                <li><a class="dropdown-item" href="#">Compose Message</a></li>
+                            </ul>
+                        </li>
+                        <li class="nav-item hidden-menu-item dropdown">
+                            <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false">Admin</a>
+                            <ul class="dropdown-menu" aria-labelledby="admin">
+                                <li><a class="dropdown-item" href="access-control/users">Users</a></li>
+                                <li><a class="dropdown-item" href="access-control/config">Config</a></li>
+                            </ul>
+                        </li>
+                    </ul>
+                </div>
+
+            </div>
+        </nav>
+
+        <br/>
+
+        <div class="assignment-success"><i class="bi bi-check-lg hidden" aria-hidden="true"></i></div>
+        <form class="attack-form" accept-charset="UNKNOWN"
+              method="POST" name="form"
+              th:action="@{/access-control/hidden-menu}">
+
+            <p>Hidden item 1 <input name="hiddenMenu1" value="" type="TEXT"/></p>
+            <p>Hidden item 2 <input name="hiddenMenu2" value="" type="TEXT"/></p>
+            <br/>
+            <input name="submit" value="Submit" type="SUBMIT"/>
+
+        </form>
+
+        <div class="attack-feedback"></div>
+        <div class="attack-output"></div>
+    </div>
+
+</div>
+
+<div class="lesson-page-wrapper">
+
+    <div class="adoc-content" th:replace="~{doc:lessons/missingac/documentation/missing-function-ac-03-users.adoc}"></div>
+
+    <div class="attack-container">
+        <div class="assignment-success"><i class="bi bi-check-lg hidden" aria-hidden="true"></i></div>
+        <form class="attack-form" accept-charset="UNKNOWN"
+              method="POST" name="form"
+              th:action="@{/access-control/user-hash}">
+
+            <p>Your Hash: <input name="userHash" value="" type="TEXT"/></p>
+            <br/>
+            <input name="submit" value="Submit" type="SUBMIT"/>
+
+        </form>
+
+        <div class="attack-feedback"></div>
+        <div class="attack-output"></div>
+    </div>
+
+</div>
+
+<div class="lesson-page-wrapper">
+    <link rel="stylesheet" type="text/css" th:href="@{/lesson_css/ac.css}"/>
+    <div class="adoc-content" th:replace="~{doc:lessons/missingac/documentation/missing-function-ac-04-users-fixed.adoc}"></div>
+
+    <div class="attack-container">
+        <nav class="navbar navbar-expand lesson-navbar">
+            <div class="container-fluid">
+
+                <a class="navbar-brand" href="#">WebGoat</a>
+
+                <div class="collapse navbar-collapse" id="alignment-example-fix">
+
+                    <ul class="navbar-nav">
+                        <li class="nav-item dropdown">
+                            <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false">Account</a>
+                            <ul class="dropdown-menu" aria-labelledby="about-us">
+                                <li><a class="dropdown-item" href="#">My Profile</a></li>
+                                <li><a class="dropdown-item" href="#">Privacy/Security</a></li>
+                                <li><a class="dropdown-item" href="#">Log Out</a></li>
+                            </ul>
+                        </li>
+                        <li class="nav-item dropdown">
+                            <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false">Messages</a>
+                            <ul class="dropdown-menu" aria-labelledby="messages">
+                                <li><a class="dropdown-item" href="#">Unread Messages (3)</a></li>
+                                <li><a class="dropdown-item" href="#">Compose Message</a></li>
+                            </ul>
+                        </li>
+                        <li class="nav-item hidden-menu-item dropdown">
+                            <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false">Admin</a>
+                            <ul class="dropdown-menu" aria-labelledby="admin">
+                                <li><a class="dropdown-item" href="access-control/users-admin-fix">Users</a></li>
+                                <li><a class="dropdown-item" href="access-control/config">Config</a></li>
+                            </ul>
+                        </li>
+                    </ul>
+                </div>
+
+            </div>
+        </nav>
+
+        <br/>
+
+        <div class="assignment-success"><i class="bi bi-check-lg hidden" aria-hidden="true"></i></div>
+        <form class="attack-form" accept-charset="UNKNOWN"
+              method="POST" name="form"
+              th:action="@{/access-control/user-hash-fix}">
+
+            <p>Your Hash: <input name="userHash" value="" type="TEXT"/></p>
+            <br/>
+            <input name="submit" value="Submit" type="SUBMIT"/>
+
+        </form>
+
+        <div class="attack-feedback"></div>
+        <div class="attack-output"></div>
+    </div>
+
+</div>
+
+</html>

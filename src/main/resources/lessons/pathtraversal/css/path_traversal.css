@@ -1,0 +1,26 @@
+.upload-container {
+  max-width: 500px;
+}
+
+.upload-container .preview {
+  display: block;
+  width: fit-content;
+  margin: 0 auto 1rem;
+  cursor: pointer;
+}
+
+.upload-container .preview-img {
+  border-radius: 50%;
+  object-fit: cover;
+  /* The default avatar is a black silhouette on a transparent background. */
+  background: #dfe3e9;
+}
+
+.upload-container input[type='file'] {
+  cursor: pointer;
+}
+
+.Error {
+  color: var(--wg-bad);
+  font-size: 13px;
+}
