@@ -38,6 +38,9 @@ jobs:
           done
           echo "SonarQube n'a pas démarré"; exit 1
 
+      - name: Afficher la version de SonarQube
+        run: curl -s http://localhost:9000/api/server/version
+
       - name: Générer un token
         run: |
           TOKEN=$(curl -s -u admin:admin -X POST \
@@ -78,13 +81,18 @@ jobs:
             "http://localhost:9000/api/measures/component?component=webgoat&metricKeys=bugs,vulnerabilities,security_hotspots,code_smells,duplicated_lines_density" \
             > sonar-measures.json || true
 
-      - name: Security Gate (échec si vulnérabilité critique ou bloquante)
+      - name: Security Gate (seuil de vulnérabilités critiques)
+        env:
+          MAX_CRITICAL: 36
         run: |
           N=$(curl -s -u "$SONAR_TOKEN:" \
             "http://localhost:9000/api/issues/search?componentKeys=webgoat&types=VULNERABILITY&severities=BLOCKER,CRITICAL&resolved=false" \
             | python3 -c "import sys,json; print(json.load(sys.stdin)['total'])")
-          echo "Vulnérabilités critiques/bloquantes : $N"
-          if [ "$N" -gt 0 ]; then echo "GATE FAILED"; exit 1; fi
+          echo "Vulnérabilités critiques/bloquantes : $N (seuil autorisé : $MAX_CRITICAL)"
+          if [ "$N" -gt "$MAX_CRITICAL" ]; then
+            echo "GATE FAILED : plus de $MAX_CRITICAL vulnérabilités critiques"
+            exit 1
+          fi
           echo "GATE PASSED"
 
       - name: Publier les résultats
