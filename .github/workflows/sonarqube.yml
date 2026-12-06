@@ -1,0 +1,106 @@
+name: SAST - SonarQube
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  sonarqube:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Rendre mvnw exécutable
+        run: chmod +x mvnw
+
+      - name: Démarrer SonarQube (Docker)
+        run: |
+          sudo sysctl -w vm.max_map_count=262144
+          docker run -d --name sonarqube -p 9000:9000 sonarqube:community
+
+      - name: Attendre que SonarQube soit prêt
+        run: |
+          for i in $(seq 1 60); do
+            S=$(curl -s http://localhost:9000/api/system/status || true)
+            echo "$S"
+            echo "$S" | grep -q '"status":"UP"' && exit 0
+            sleep 5
+          done
+          echo "SonarQube n'a pas démarré"; exit 1
+
+      - name: Afficher la version de SonarQube
+        run: curl -s http://localhost:9000/api/server/version
+
+      - name: Générer un token
+        run: |
+          TOKEN=$(curl -s -u admin:admin -X POST \
+            "http://localhost:9000/api/user_tokens/generate?name=ci" \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+          echo "::add-mask::$TOKEN"
+          echo "SONAR_TOKEN=$TOKEN" >> $GITHUB_ENV
+
+      - name: Compiler et analyser avec SonarQube
+        run: >
+          ./mvnw -B clean package -DskipTests
+          org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          -Dsonar.projectKey=webgoat
+          -Dsonar.host.url=http://localhost:9000
+          -Dsonar.token=$SONAR_TOKEN
+
+      - name: Attendre le traitement du rapport
+        run: |
+          CE_URL=$(grep ceTaskUrl target/sonar/report-task.txt | cut -d= -f2-)
+          for i in $(seq 1 90); do
+            R=$(curl -s -u "$SONAR_TOKEN:" "$CE_URL")
+            echo "$R" | grep -q '"status":"SUCCESS"' && exit 0
+            echo "$R" | grep -q '"status":"FAILED"' && exit 1
+            sleep 5
+          done
+          echo "Traitement trop long"; exit 1
+
+      - name: Exporter les résultats (vulnérabilités et hotspots)
+        if: always()
+        run: |
+          curl -s -u "$SONAR_TOKEN:" \
+            "http://localhost:9000/api/issues/search?componentKeys=webgoat&ps=500" \
+            > sonar-issues.json || true
+          curl -s -u "$SONAR_TOKEN:" \
+            "http://localhost:9000/api/hotspots/search?projectKey=webgoat&ps=500" \
+            > sonar-hotspots.json || true
+          curl -s -u "$SONAR_TOKEN:" \
+            "http://localhost:9000/api/measures/component?component=webgoat&metricKeys=bugs,vulnerabilities,security_hotspots,code_smells,duplicated_lines_density" \
+            > sonar-measures.json || true
+
+      - name: Security Gate (seuil de vulnérabilités critiques)
+        env:
+          MAX_CRITICAL: 36
+        run: |
+          N=$(curl -s -u "$SONAR_TOKEN:" \
+            "http://localhost:9000/api/issues/search?componentKeys=webgoat&types=VULNERABILITY&severities=BLOCKER,CRITICAL&resolved=false" \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['total'])")
+          echo "Vulnérabilités critiques/bloquantes : $N (seuil autorisé : $MAX_CRITICAL)"
+          if [ "$N" -gt "$MAX_CRITICAL" ]; then
+            echo "GATE FAILED : plus de $MAX_CRITICAL vulnérabilités critiques"
+            exit 1
+          fi
+          echo "GATE PASSED"
+
+      - name: Publier les résultats
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonarqube-results
+          path: |
+            sonar-issues.json
+            sonar-hotspots.json
+            sonar-measures.json
