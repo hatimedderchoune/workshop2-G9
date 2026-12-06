@@ -1,184 +1,146 @@
-# WebGoat: A deliberately insecure Web Application
+# Workshop 2 – Analyse SAST avec SonarQube et Semgrep (WebGoat)
 
-[![Build](https://github.com/WebGoat/WebGoat/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/WebGoat/WebGoat/actions/workflows/build.yml)
-[![java-jdk](https://img.shields.io/badge/java%20jdk-25-green.svg)](https://jdk.java.net/)
-[![OWASP Labs](https://img.shields.io/badge/OWASP-Lab%20project-f7b73c.svg)](https://owasp.org/projects/)
-[![GitHub release](https://img.shields.io/github/release/WebGoat/WebGoat.svg)](https://github.com/WebGoat/WebGoat/releases/latest)
-[![Gitter](https://badges.gitter.im/OWASPWebGoat/community.svg)](https://gitter.im/OWASPWebGoat/community?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge)
-[![Discussions](https://img.shields.io/github/discussions/WebGoat/WebGoat)](https://github.com/WebGoat/WebGoat/discussions)
-[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://conventionalcommits.org)
+**Groupe G9** – Hatim, Abdelouahab, Mouad
+**Projet analysé :** [WebGoat](https://github.com/WebGoat/WebGoat), application volontairement vulnérable (OWASP)
 
-# Introduction
+## 1. Objectif
 
-WebGoat is a deliberately insecure web application maintained by [OWASP](http://www.owasp.org/) designed to teach web
-application security lessons.
+Le SAST (Static Application Security Testing) analyse le code source sans l'exécuter, afin de détecter des failles avant le build et le déploiement (principe du *Shift Left*). Dans ce workshop, nous analysons WebGoat avec **SonarQube** (via Docker, intégré à un pipeline GitHub Actions) et **Semgrep**, puis nous comparons les deux outils et corrigeons une partie des vulnérabilités.
 
-This program is a demonstration of common server-side application flaws. The
-exercises are intended to be used by people to learn about application security and
-penetration testing techniques.
+## 2. Répartition du travail
 
-**WARNING 1:** *While running this program your machine will be extremely
-vulnerable to attack. You should disconnect from the Internet while using
-this program.*  WebGoat's default configuration binds to localhost to minimize
-the exposure.
+| Membre | Mission |
+|---|---|
+| Hatim | SonarQube avec Docker, pipeline GitHub Actions, comparaison avec Semgrep |
+| Abdelouahab | Scan Semgrep avant et après correction, résultats sur GitHub, explication d'une vulnérabilité |
+| Mouad | Correction des problèmes détectés, tests Maven |
 
-**WARNING 2:** *This program is for educational purposes only. If you attempt
-these techniques without authorization, you are very likely to get caught. If
-you are caught engaging in unauthorized hacking, most companies will fire you.
-Claiming that you were doing security research will not work as that is the
-first thing that all hackers claim.*
+## 3. Environnement
 
-![WebGoat](docs/images/webgoat.png)
+Java 25 (Temurin), Maven (wrapper `mvnw`), Docker Desktop, SonarQube Community (image `sonarqube:community`), Semgrep, GitHub Actions.
 
-# Installation instructions:
+## 4. Mise en place
 
-For more details check [the Contribution guide](/CONTRIBUTING.md)
+### 4.1 Dépôt GitHub
+Le dépôt `workshop2-G9` contient le code de WebGoat.
 
-## 1. Run using Docker
+![Dépôt](docs/images/workshop2/capture1-depot.png)
 
-Already have a browser and ZAP and/or Burp installed on your machine in this case you can run the WebGoat image directly using Docker.
-
-Every release is also published on [DockerHub](https://hub.docker.com/r/webgoat/webgoat).
-
-```shell
-docker run -it -p 127.0.0.1:8080:8080 -p 127.0.0.1:9090:9090 webgoat/webgoat
-```
-
-For some lessons you need the container run in the same timezone. For this you can set the TZ environment variable.
-E.g.
-
-```shell
-docker run -it -p 127.0.0.1:8080:8080 -p 127.0.0.1:9090:9090 -e TZ=America/Boise webgoat/webgoat
-```
-
-If you want to use OWASP ZAP or another proxy, you can no longer use 127.0.0.1 or localhost. but
-you can use custom host entries. For example:
-
-```shell
-127.0.0.1 www.webgoat.local www.webwolf.local
-```
-
-Then you can run the container with:
-
-```shell
-docker run -it -p 127.0.0.1:8080:8080 -p 127.0.0.1:9090:9090 -e WEBGOAT_HOST=www.webgoat.local -e WEBWOLF_HOST=www.webwolf.local -e TZ=America/Boise webgoat/webgoat
-```
-
-Then visit http://www.webgoat.local:8080/WebGoat/ and http://www.webwolf.local:9090/WebWolf/
-
-## 2. Run using Docker with complete Linux Desktop
-
-Instead of installing tools locally we have a complete Docker image based on running a desktop in your browser. This way you only have to run a Docker image which will give you the best user experience.
-
-```shell
-docker run -p 127.0.0.1:3000:3000 webgoat/webgoat-desktop
-```
-
-## 3. Standalone
-
-Download the latest WebGoat release from [https://github.com/WebGoat/WebGoat/releases](https://github.com/WebGoat/WebGoat/releases)
-
-```shell
-export TZ=Europe/Amsterdam # or your timezone
-java -Dfile.encoding=UTF-8 -jar webgoat-2023.8.jar
-```
-
-Click the link in the log to start WebGoat.
-
-### 3.1 Running on a different port
-
-If for some reason you want to run WebGoat on a different port, you can do so by adding the following parameter:
-
-```shell
-java -jar webgoat-2023.8.jar --webgoat.port=8001 --webwolf.port=8002
-```
-
-In the combined JAR, `--server.port` is an alias for `--webgoat.port`. Use `--webwolf.port` to set
-WebWolf's port separately.
-
-For the available settings, see the [WebGoat properties](src/main/resources/application-webgoat.properties)
-and [WebWolf properties](src/main/resources/application-webwolf.properties).
-
-## 4. Run from the sources
-
-### Prerequisites:
-
-* Java 25
-* Your favorite IDE
-* Git, or Git support in your IDE
-
-Open a command shell/window:
-
-```Shell
-git clone git@github.com:WebGoat/WebGoat.git
-```
-
-Now let's start by compiling the project.
-
-```Shell
-cd WebGoat
-git checkout <<branch_name>>
-# On Linux/Mac:
-./mvnw clean install
-
-# On Windows:
-./mvnw.cmd clean install
-
-If you have ran WebGoat before, you should first run mvn clean -Pcleanall to clean up files from your temp and home directories which could fail the tests due to changes in lessons!
-
-# Using docker or podman, you can than build the container locally
-docker build -f Dockerfile . -t webgoat/webgoat
-```
-
-Now we are ready to run the project. WebGoat is using Spring Boot.
-
-```Shell
-# On Linux/Mac:
-./mvnw spring-boot:run
-# On Windows:
-./mvnw.cmd spring-boot:run
+### 4.2 Compilation
+La commande `./mvnw clean install -DskipTests` a échoué à l'étape `process-exec` (`start-jar`) : ce plugin démarre l'application pour des tests d'intégration, et elle n'a pas démarré à temps. Le code, lui, compilait correctement. Nous utilisons donc `package`, qui compile et construit le jar sans lancer l'application :
 
 ```
-
-... you should be running WebGoat on http://localhost:8080/WebGoat momentarily.
-
-Note: The above link will redirect you to login page if you are not logged in. LogIn/Create account to proceed.
-
-To change the IP address add the following variable to the `WebGoat/webgoat-container/src/main/resources/application.properties` file:
-
-```
-server.address=x.x.x.x
+.\mvnw.cmd clean package -DskipTests
 ```
 
-### Watch a browser solve every lesson
+Résultat : `BUILD SUCCESS`.
 
-This command starts a separate WebGoat, and a browser solves the lessons while you watch:
+![Build](docs/images/workshop2/capture2-build.png)
 
-```Shell
-# On Linux/Mac:
-./mvnw verify "-Pstart-server,demo"
-# On Windows:
-./mvnw.cmd verify "-Pstart-server,demo"
+### 4.3 SonarQube avec Docker
+
+```
+docker run -d --name sonarqube -p 9000:9000 sonarqube:community
 ```
 
-See [Browser tests and demo](CONTRIBUTING.md#browser-tests-and-demo) for the options.
+![Docker](docs/images/workshop2/capture3-docker.png)
 
-## 4. Run with custom menu
+Création du projet `webgoat` et d'un token d'analyse (non versionné dans le dépôt).
 
-For specialist only. There is a way to set up WebGoat with a personalized menu. You can leave out some menu categories or individual lessons by setting certain environment variables.
+![Projet SonarQube](docs/images/workshop2/capture4-projet-sonar.png)
 
-For instance running as a jar on a Linux/macOS it will look like this:
+## 5. Résultats SonarQube avant correction (serveur local)
 
-```Shell
-export TZ=Europe/Amsterdam # or your timezone
-export EXCLUDE_CATEGORIES="CLIENT_SIDE,GENERAL,CHALLENGE"
-export EXCLUDE_LESSONS="SqlInjectionAdvanced,SqlInjectionMitigations"
-java -jar target/webgoat-2023.8-SNAPSHOT.jar
+Analyse lancée avec :
+
+```
+.\mvnw.cmd clean package -DskipTests org.sonarsource.scanner.maven:sonar-maven-plugin:sonar "-Dsonar.projectKey=webgoat" "-Dsonar.host.url=http://localhost:9000" "-Dsonar.token=$env:SONAR_TOKEN"
 ```
 
-Or in a docker run it would (once this version is pushed into docker hub) look like this:
+| Mesure | Valeur |
+|---|---|
+| Bugs | 36 (note E) |
+| Vulnérabilités | 8 (note E) |
+| Security Hotspots | 77 (0 % revus) |
+| Code smells | 604 (dette 6 j 5 h, note A) |
+| Duplications | 1,2 % |
+| Couverture | 0 % (tests sautés) |
+| Quality Gate | Passed |
 
-```Shell
-docker run -d -p 127.0.0.1:8080:8080 -p 127.0.0.1:9090:9090 -e EXCLUDE_CATEGORIES="CLIENT_SIDE,GENERAL,CHALLENGE" -e EXCLUDE_LESSONS="SqlInjectionAdvanced,SqlInjectionMitigations" webgoat/webgoat
-```
+![Dashboard SonarQube](docs/images/workshop2/capture5-dashboard.png)
 
+**Remarque sur le Quality Gate « Passed » :** malgré 8 vulnérabilités, la gate par défaut (« Sonar way ») ne juge que le *New Code*. Lors d'une première analyse, il n'y a pas de nouveau code à évaluer, donc tout passe. Une gate mal configurée peut ainsi laisser passer un projet très vulnérable, d'où l'intérêt d'une gate personnalisée dans le pipeline.
+
+## 6. Pipeline CI (GitHub Actions)
+
+Le workflow `.github/workflows/sonarqube.yml` se déclenche sur les push vers `main`, sur les pull requests et manuellement. Comme GitHub ne peut pas joindre le `localhost` d'un poste, le pipeline démarre son propre SonarQube dans Docker.
+
+| Étape du workflow | Étape du pipeline SAST du cours |
+|---|---|
+| Récupération du code, installation de Java | Préparation du code |
+| Démarrage de SonarQube, génération d'un token, analyse Maven | Lancement de l'outil SAST |
+| Export des résultats en JSON (issues, hotspots, mesures) | Génération des rapports |
+| Security Gate | Application des règles de gating |
+
+Les résultats sont publiés comme artifact `sonarqube-results`.
+
+### Security Gate
+La gate interroge l'API SonarQube et compte les vulnérabilités de sévérité Blocker ou Critical.
+
+- **Premier essai, seuil 0** (règle du cours : échec dès 1 vulnérabilité critique) : le pipeline échoue avec 36 vulnérabilités critiques/bloquantes. C'est normal sur une application volontairement vulnérable.
+- **Version finale, seuil 36** (état actuel de WebGoat) : `GATE PASSED`. Le pipeline échouerait si de nouvelles vulnérabilités critiques étaient introduites. Le seuil peut être abaissé au fil des corrections.
+
+![Pipeline vert](docs/images/workshop2/capture9-ci-vert.png)
+
+### Différence entre SonarQube local et SonarQube en CI
+Le serveur de la CI (version `26.12.0.136340`) donne des chiffres différents du serveur local :
+
+| Mesure | Local | CI |
+|---|---|---|
+| Vulnérabilités | 8 | 93 (dont 36 Blocker/Critical) |
+| Hotspots | 77 | 0 |
+| Bugs | 36 | 20 |
+| Code smells | 604 | 11 |
+
+Les deux serveurs n'utilisent probablement pas la même version (le local affichait un avertissement de version non supportée), donc pas les mêmes règles ni la même classification. Cette explication n'a pas été vérifiée formellement. Pour comparer l'avant et l'après, nous utilisons les chiffres de la CI comme référence unique.
+
+## 7. Résultats Semgrep (Abdelouahab)
+
+> À COMPLÉTER : commande utilisée (`--config ...`), nombre total de findings, tableau fichier / ligne / règle / sévérité, capture d'écran. Résultats JSON dans le dossier `semgrep-results/`.
+
+### Explication d'une vulnérabilité détectée
+> À COMPLÉTER : nature de la faille, emplacement dans le code, correction proposée.
+
+## 8. Corrections apportées (Mouad)
+
+> À COMPLÉTER : tableau faille / fichier / correctif, et résultat de `./mvnw clean package -DskipTests` après correction (`BUILD SUCCESS`).
+
+| Faille | Fichier | Correctif |
+|---|---|---|
+| | | |
+
+## 9. Résultats après correction
+
+> À COMPLÉTER : résultats SonarQube (CI) et Semgrep après correction.
+
+| Mesure | Avant | Après |
+|---|---|---|
+| Vulnérabilités (CI) | 93 | |
+| Vulnérabilités critiques/bloquantes (CI) | 36 | |
+| Findings Semgrep | | |
+
+## 10. Comparaison SonarQube vs Semgrep
+
+| Critère | SonarQube | Semgrep |
+|---|---|---|
+| Installation | Serveur (Docker), plus lourd | Léger (CLI ou Docker) |
+| Failles détectées chez nous | À COMPLÉTER | À COMPLÉTER |
+| Faux positifs / négatifs | À COMPLÉTER | À COMPLÉTER |
+| Qualité de code (code smells, bugs) | Oui | Orienté sécurité |
+| Tableau de bord et historique | Oui | Limité en local |
+| Règles personnalisées | Possible, moins direct | Très simple à écrire |
+| Cas d'usage | Suivi continu qualité + sécurité | Détection rapide de motifs précis, PR |
+
+## 11. Conclusion
+
+> À COMPLÉTER ensemble : limites observées, complémentarité des deux outils, apports du workshop.
