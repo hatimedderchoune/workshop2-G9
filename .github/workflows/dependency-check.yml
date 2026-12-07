@@ -1,0 +1,148 @@
+# Workshop 3 - Rôle 3 (Hatim) : analyse SCA avec OWASP Dependency-Check
+# Scanne les dépendances Maven (directes et transitives) et les compare
+# à la base NVD pour trouver les vulnérabilités connues (CVE).
+
+name: SCA - OWASP Dependency-Check
+
+on:
+  push:
+    branches: [workshop3-hatim]   # se lance à chaque push sur ma branche
+  pull_request:
+    branches: [main]              # se lancera aussi sur une PR vers main
+  workflow_dispatch:              # lancement manuel (visible une fois le fichier dans main)
+
+permissions:
+  contents: read
+  security-events: write          # pour publier le rapport SARIF dans l'onglet Security
+
+jobs:
+  dependency-check:
+    name: Scan des dépendances
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DC_VERSION: "12.2.2"        # version du plugin dependency-check-maven
+      MAX_CRITICAL: "0"           # Security Gate : nombre de CVE critiques toléré
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Java 25 (action du projet)
+        uses: ./.github/actions/java-setup
+        with:
+          cache: maven
+
+      - name: Rendre mvnw exécutable
+        run: chmod +x mvnw
+
+      - name: Date du jour (clé du cache NVD)
+        id: date
+        run: echo "day=$(date +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache de la base NVD
+        uses: actions/cache@v4
+        with:
+          path: ~/.dependency-check-data
+          key: dc-data-${{ runner.os }}-${{ steps.date.outputs.day }}
+          restore-keys: dc-data-${{ runner.os }}-
+
+      - name: Scan OWASP Dependency-Check
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          ARGS=""
+          if [ -n "$NVD_API_KEY" ]; then
+            ARGS="-DnvdApiKey=$NVD_API_KEY"
+          else
+            echo "::warning::Secret NVD_API_KEY absent : le téléchargement de la base NVD sera très lent."
+          fi
+          ./mvnw -B --no-transfer-progress \
+            org.owasp:dependency-check-maven:${DC_VERSION}:check \
+            -Dformats=HTML,JSON,SARIF \
+            -DdataDirectory="$HOME/.dependency-check-data" \
+            -DossindexAnalyzerEnabled=false \
+            -DfailBuildOnCVSS=11 \
+            $ARGS
+
+      - name: Résumé des vulnérabilités
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import json, os, collections
+          path = "target/dependency-check-report.json"
+          out = os.environ["GITHUB_STEP_SUMMARY"]
+          if not os.path.exists(path):
+              open(out, "a").write("Rapport JSON introuvable : le scan n'a pas abouti.\n")
+              raise SystemExit(0)
+          data = json.load(open(path, encoding="utf-8"))
+          deps = data.get("dependencies", [])
+
+          def score(v):
+              for key in ("cvssv4", "cvssv3", "cvssv2"):
+                  c = v.get(key) or {}
+                  s = c.get("baseScore", c.get("score", (c.get("cvssData") or {}).get("baseScore")))
+                  if s is not None:
+                      return float(s)
+              return 0.0
+
+          def sev(v):
+              s = str(v.get("severity", "")).upper()
+              return "MEDIUM" if s == "MODERATE" else (s or "UNKNOWN")
+
+          counts = collections.Counter()
+          rows = []
+          for d in deps:
+              vulns = d.get("vulnerabilities") or []
+              if not vulns:
+                  continue
+              for v in vulns:
+                  counts[sev(v)] += 1
+              worst = max(vulns, key=score)
+              rows.append((score(worst), d.get("fileName", "?"), len(vulns), worst.get("name", "?")))
+          rows.sort(reverse=True)
+
+          with open(out, "a", encoding="utf-8") as f:
+              f.write("## OWASP Dependency-Check - résultats\n\n")
+              f.write(f"- Dépendances analysées : **{len(deps)}**\n")
+              f.write(f"- Dépendances vulnérables : **{len(rows)}**\n")
+              f.write(f"- CVE trouvées : **{sum(counts.values())}**\n\n")
+              f.write("| Sévérité | Nombre |\n|---|---|\n")
+              for s in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"):
+                  if counts[s]:
+                      f.write(f"| {s} | {counts[s]} |\n")
+              f.write("\n### Dépendances les plus exposées\n\n")
+              f.write("| Dépendance | CVE | Pire CVE | CVSS |\n|---|---|---|---|\n")
+              for sc, name, n, cve in rows[:15]:
+                  f.write(f"| {name} | {n} | {cve} | {sc} |\n")
+
+          with open("dc-critical-count.txt", "w") as f:
+              f.write(str(counts["CRITICAL"]))
+          print(dict(counts))
+          EOF
+
+      - name: Publier les rapports (artefact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-check-report
+          path: target/dependency-check-report.*
+          if-no-files-found: warn
+
+      - name: Publier le SARIF dans l'onglet Security
+        if: always() && hashFiles('target/dependency-check-report.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: target/dependency-check-report.sarif
+          category: owasp-dependency-check
+
+      - name: Security Gate (CVE critiques)
+        run: |
+          N=$(cat dc-critical-count.txt)
+          echo "CVE critiques : $N (seuil toléré : $MAX_CRITICAL)"
+          if [ "$N" -gt "$MAX_CRITICAL" ]; then
+            echo "::error::GATE FAILED : $N CVE critiques (> $MAX_CRITICAL)"
+            exit 1
+          fi
+          echo "GATE PASSED"
