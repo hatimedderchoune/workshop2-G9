@@ -74,4 +74,79 @@
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring\-.*@.*$</packageUrl>
         <cve>CVE-2016-1000027</cve>
      </suppress>
+
+    <!-- JLine 2.14.6: CVE-2026-56740/56741 concernent le module JLine 3 remote-telnet. -->
+    <suppress>
+        <notes><![CDATA[
+        False positive: the detected artifact is JLine 2.14.6 embedded in JRuby.
+        CVE-2026-56740 and CVE-2026-56741 affect the JLine 3 remote-telnet module,
+        which is not part of this JLine 2 artifact.
+        Suppression limited to this exact Maven package and these two CVEs.
+        ]]></notes>
+        <packageUrl>pkg:maven/jline/jline@2.14.6</packageUrl>
+        <cve>CVE-2026-56740</cve>
+        <cve>CVE-2026-56741</cve>
+    </suppress>
+
+    <!-- JRuby-OpenSSL 0.19.4: incorrect mapping to native OpenSSL/JRuby CPEs. -->
+    <suppress>
+        <notes><![CDATA[
+        False positive: JRuby-OpenSSL 0.19.4 is a Java implementation based on
+        Java JCA/JCE and Bouncy Castle. It does not use native OpenSSL.
+        The reported CVEs are associated with unrelated native OpenSSL/JRuby products.
+        Suppression limited to this exact Maven package and these three CVEs.
+        ]]></notes>
+        <packageUrl>pkg:maven/org.jruby.openssl/jruby-openssl@0.19.4</packageUrl>
+        <cve>CVE-2016-2108</cve>
+        <cve>CVE-2016-2109</cve>
+        <cve>CVE-2010-4252</cve>
+    </suppress>
+
+    <!-- Prism Parser API 0.0.6: Java API incorrectly identified as the Ruby interpreter. -->
+    <suppress>
+        <notes><![CDATA[
+        False positive: prism-parser-api 0.0.6 is a Java API for the Prism Ruby
+        language parser, not the Ruby interpreter identified by the CPE.
+        Suppression limited to this exact Maven package and the 13 reported CVEs.
+        ]]></notes>
+        <packageUrl>pkg:maven/org.ruby-lang/prism-parser-api@0.0.6</packageUrl>
+        <cve>CVE-2017-14064</cve>
+        <cve>CVE-2017-9225</cve>
+        <cve>CVE-2018-8780</cve>
+        <cve>CVE-2008-2662</cve>
+        <cve>CVE-2008-2663</cve>
+        <cve>CVE-2017-10784</cve>
+        <cve>CVE-2008-2664</cve>
+        <cve>CVE-2008-2725</cve>
+        <cve>CVE-2008-2726</cve>
+        <cve>CVE-2008-3656</cve>
+        <cve>CVE-2011-4815</cve>
+        <cve>CVE-2008-3655</cve>
+        <cve>CVE-2008-3657</cve>
+    </suppress>
+
+
+    <!-- Prism WASM 0.0.6: Java WASM bindings incorrectly identified as Ruby interpreter. -->
+    <suppress>
+        <notes><![CDATA[
+        False positive: prism-parser-wasm 0.0.6 is the Java WASM bindings
+        for the Prism parser shared library, not the Ruby interpreter.
+        Suppression limited to this exact Maven package and the 13 reported CVEs.
+        ]]></notes>
+        <packageUrl>pkg:maven/org.ruby-lang/prism-parser-wasm@0.0.6</packageUrl>
+        <cve>CVE-2017-14064</cve>
+        <cve>CVE-2017-9225</cve>
+        <cve>CVE-2018-8780</cve>
+        <cve>CVE-2008-2662</cve>
+        <cve>CVE-2008-2663</cve>
+        <cve>CVE-2017-10784</cve>
+        <cve>CVE-2008-2664</cve>
+        <cve>CVE-2008-2725</cve>
+        <cve>CVE-2008-2726</cve>
+        <cve>CVE-2008-3656</cve>
+        <cve>CVE-2011-4815</cve>
+        <cve>CVE-2008-3655</cve>
+        <cve>CVE-2008-3657</cve>
+    </suppress>
+
 </suppressions>
