@@ -67,7 +67,9 @@ jobs:
           exit 1
 
       - name: Prepare ZAP report directory
-        run: mkdir -p reports/workshop4/ci-zap
+        run: |
+          mkdir -p reports/workshop4/ci-zap
+          chmod 777 reports/workshop4/ci-zap
 
       - name: Run OWASP ZAP Baseline Scan
         run: |
