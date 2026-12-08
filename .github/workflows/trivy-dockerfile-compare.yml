@@ -1,0 +1,169 @@
+# Workshop 5 - Hatim : durcissement du Dockerfile et comparaison Trivy avant / après
+# Construit deux images :
+#   - "before" avec le Dockerfile d'origine (branche workshop5)
+#   - "after"  avec le Dockerfile de cette branche
+# puis les scanne avec Trivy (vulnérabilités + Dockerfile) et affiche la comparaison.
+# Ce workflow ne bloque pas sur la sévérité : le seuil de blocage est la partie de Mouad.
+
+name: Trivy - Dockerfile avant / après
+
+on:
+  push:
+    branches: [workshop5-hatim]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Construire et scanner les images
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Récupérer le Dockerfile d'origine (branche workshop5)
+        run: |
+          git fetch --depth=1 origin workshop5
+          mkdir -p dc/before dc/after
+          git show FETCH_HEAD:Dockerfile > dc/before/Dockerfile
+          cp Dockerfile dc/after/Dockerfile
+          echo "Différences entre les deux Dockerfile :"
+          diff -u dc/before/Dockerfile dc/after/Dockerfile || true
+
+      - name: Installer Java 25 (action du projet)
+        uses: ./.github/actions/java-setup
+        with:
+          cache: maven
+
+      - name: Compiler WebGoat
+        run: |
+          chmod +x mvnw
+          ./mvnw -B --no-transfer-progress clean package -DskipTests
+
+      - name: Construire l'image "before"
+        run: docker build --pull -f dc/before/Dockerfile -t webgoat:w5-before .
+
+      - name: Construire l'image "after"
+        run: docker build --pull -f dc/after/Dockerfile -t webgoat:w5-after .
+
+      - name: Vérifier que l'image "after" démarre (options de lancement durcies)
+        run: |
+          docker run -d --name w5-after -p 8080:8080 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            webgoat:w5-after
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8080/WebGoat/actuator/health; then
+              echo; echo "WebGoat (image after) est démarré"
+              exit 0
+            fi
+            sleep 5
+          done
+          docker logs w5-after; exit 1
+
+      - name: Vérifier le durcissement de l'image "after"
+        run: |
+          echo "== Utilisateur du conteneur =="
+          docker exec w5-after id
+          echo "== Shell de connexion de l'utilisateur webgoat =="
+          docker exec w5-after sh -c 'grep "^webgoat:" /etc/passwd'
+          echo "== Droits sur l'application =="
+          docker exec w5-after ls -l /opt/webgoat/
+          echo "== Tentative de modification de l'application (doit être refusée) =="
+          if docker exec w5-after sh -c 'echo test >> /opt/webgoat/webgoat.jar'; then
+            echo "ERREUR : l'application peut être modifiée"; exit 1
+          else
+            echo "OK : modification refusée"
+          fi
+          echo "== État du HEALTHCHECK Docker (attente jusqu'à 2 minutes) =="
+          for i in $(seq 1 24); do
+            st=$(docker inspect --format '{{.State.Health.Status}}' w5-after)
+            echo "état : $st"
+            if [ "$st" != "starting" ]; then break; fi
+            sleep 5
+          done
+          echo "Dernier contrôle du HEALTHCHECK :"
+          docker inspect --format '{{json .State.Health.Log}}' w5-after | python3 -c "import json,sys; l=json.load(sys.stdin); print(l[-1] if l else 'aucun contrôle')"
+
+      - name: Scanner les images et les Dockerfile avec Trivy
+        run: |
+          mkdir -p trivy-out && chmod 777 trivy-out
+          T="docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache/trivy -v $PWD/trivy-out:/out -v $PWD/dc:/dc aquasec/trivy:latest"
+          for v in before after; do
+            $T image --image-src docker --scanners vuln --format json --output /out/image-$v.json webgoat:w5-$v
+            $T config --format json --output /out/config-$v.json /dc/$v
+            $T config /dc/$v
+            docker image inspect webgoat:w5-$v --format '{{.Size}}' > trivy-out/size-$v.txt
+          done
+          echo "HIGH et CRITICAL de l'image after :"
+          $T image --image-src docker --scanners vuln --severity HIGH,CRITICAL webgoat:w5-after
+
+      - name: Comparaison avant / après
+        run: |
+          python3 - <<'EOF'
+          import json, os, collections
+          out = "trivy-out"
+          sev = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
+
+          def vulns(v):
+              d = json.load(open(f"{out}/image-{v}.json"))
+              c = collections.defaultdict(collections.Counter)
+              os_name = (d.get("Metadata", {}).get("OS") or {})
+              for r in d.get("Results", []):
+                  k = "os" if r.get("Class") == "os-pkgs" else "lib"
+                  for x in r.get("Vulnerabilities") or []:
+                      c[k][x["Severity"]] += 1
+                      c[k + "-fix" if x.get("FixedVersion") else k + "-nofix"]["n"] += 1
+              return c, f"{os_name.get('Family','?')} {os_name.get('Name','')}"
+
+          def config(v):
+              d = json.load(open(f"{out}/config-{v}.json"))
+              items = []
+              for r in d.get("Results", []):
+                  for m in r.get("Misconfigurations") or []:
+                      if m.get("Status", "FAIL") == "FAIL":
+                          items.append((m["Severity"], m["ID"], m["Title"]))
+              return items
+
+          def size(v):
+              return int(open(f"{out}/size-{v}.txt").read()) / 1e6
+
+          vb, osb = vulns("before"); va, osa = vulns("after")
+          cb, ca = config("before"), config("after")
+          lines = ["## Trivy - comparaison avant / après", "",
+                   f"- Système de l'image : before = **{osb}**, after = **{osa}**",
+                   f"- Taille de l'image : before = **{size('before'):.0f} Mo**, after = **{size('after'):.0f} Mo**", "",
+                   "### Vulnérabilités (toutes sévérités)", "",
+                   "| Sévérité | Système before | Système after | Bibliothèques before | Bibliothèques after |",
+                   "|---|---|---|---|---|"]
+          for s in sev:
+              lines.append(f"| {s} | {vb['os'][s]} | {va['os'][s]} | {vb['lib'][s]} | {va['lib'][s]} |")
+          lines.append(f"| **Total** | **{sum(vb['os'].values())}** | **{sum(va['os'].values())}** | "
+                       f"**{sum(vb['lib'].values())}** | **{sum(va['lib'].values())}** |")
+          lines += ["", "### Correctifs disponibles", "",
+                    "| Partie | Image | Avec correctif disponible | Sans correctif disponible |",
+                    "|---|---|---|---|"]
+          for k, label in (("os", "Système"), ("lib", "Bibliothèques")):
+              for name, c in (("before", vb), ("after", va)):
+                  lines.append(f"| {label} | {name} | {c[k + '-fix']['n']} | {c[k + '-nofix']['n']} |")
+          lines += ["", "### Mauvaises configurations du Dockerfile", "",
+                    f"- before : **{len(cb)}** problème(s) / after : **{len(ca)}** problème(s)", "",
+                    "| Image | Sévérité | ID | Problème |", "|---|---|---|---|"]
+          for name, items in (("before", cb), ("after", ca)):
+              for s, i, t in items:
+                  lines.append(f"| {name} | {s} | {i} | {t} |")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(text)
+          open(f"{out}/comparaison.md", "w", encoding="utf-8").write(text)
+          EOF
+
+      - name: Publier les rapports (artefact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-avant-apres
+          path: trivy-out/
