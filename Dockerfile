@@ -42,6 +42,9 @@ ENTRYPOINT [ "java", \
    "-Drunning.in.docker=true", \
    "-jar", "/opt/webgoat/webgoat.jar", "--server.address=0.0.0.0" ]
 
-# Workshop 5 : start-period laisse à WebGoat le temps de démarrer avant les premiers contrôles.
+# Workshop 5 : le HEALTHCHECK d'origine utilisait curl, absent de l'image de base
+# ("curl: not found") : le conteneur était toujours déclaré "unhealthy".
+# On interroge /actuator/health avec bash seul (/dev/tcp), sans ajouter de paquet.
+# start-period laisse à WebGoat le temps de démarrer avant les premiers contrôles.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=3 \
-  CMD curl --fail http://localhost:8080/WebGoat/actuator/health || exit 1
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /WebGoat/actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
