@@ -19,12 +19,31 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.password.NoOpPasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
 /** Security configuration for WebGoat. */
 @Configuration
 @AllArgsConstructor
 @EnableWebSecurity
 public class WebSecurityConfig {
+
+  /**
+   * Content-Security-Policy adaptée à WebGoat : l'interface utilise encore des scripts et des
+   * styles inline, d'où 'unsafe-inline' et 'unsafe-eval'. Les sources restent limitées au site.
+   */
+  private static final String CONTENT_SECURITY_POLICY =
+      "default-src 'self'; "
+          + "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+          + "style-src 'self' 'unsafe-inline' https://code.jquery.com; "
+          + "img-src 'self' data:; "
+          + "font-src 'self' data:; "
+          + "object-src 'none'; "
+          + "base-uri 'self'; "
+          + "frame-ancestors 'self'";
+
+  /** Interdit l'accès à la caméra, au micro, à la position et au paiement. */
+  private static final String PERMISSIONS_POLICY =
+      "camera=(), microphone=(), geolocation=(), payment=()";
 
   private final UserService userDetailsService;
 
@@ -73,11 +92,26 @@ public class WebSecurityConfig {
             })
         .logout(logout -> logout.deleteCookies("JSESSIONID").invalidateHttpSession(true))
         .csrf(csrf -> csrf.disable())
-        .headers(headers -> headers.disable())
+        // Workshop 4 : en-têtes de sécurité HTTP (auparavant tous désactivés).
+        // Spring ajoute aussi X-Content-Type-Options: nosniff par défaut.
+        .headers(
+            headers ->
+                headers
+                    .cacheControl(cache -> cache.disable())
+                    .frameOptions(frame -> frame.sameOrigin())
+                    .contentSecurityPolicy(csp -> csp.policyDirectives(CONTENT_SECURITY_POLICY))
+                    .addHeaderWriter(header("Permissions-Policy", PERMISSIONS_POLICY))
+                    .addHeaderWriter(header("Cross-Origin-Opener-Policy", "same-origin"))
+                    .addHeaderWriter(header("Cross-Origin-Embedder-Policy", "require-corp"))
+                    .addHeaderWriter(header("Cross-Origin-Resource-Policy", "same-origin")))
         .exceptionHandling(
             handling ->
                 handling.authenticationEntryPoint(new AjaxAuthenticationEntryPoint("/login")))
         .build();
+  }
+
+  private static StaticHeadersWriter header(String name, String value) {
+    return new StaticHeadersWriter(name, value);
   }
 
   @Autowired
