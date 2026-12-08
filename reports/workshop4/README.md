@@ -192,3 +192,47 @@ La comparaison des analyses ZAP montre une diminution de 15 à 1 types d'alertes
 L'alerte CSP restante a été examinée et documentée : elle concerne trois réponses HTTP 404 à la racine du serveur.
 
 Le workshop met ainsi en pratique la sécurisation HTTP, l'analyse dynamique DAST et l'intégration d'un contrôle de sécurité dans une pipeline CI.
+
+## 10. Captures d'écran et preuves visuelles
+
+Cette section regroupe les preuves visuelles des protections HTTP, des résultats de l'analyse OWASP ZAP et de l'automatisation CI/CD avec GitHub Actions.
+
+### 10.1. Vérification des protections et résultats ZAP
+
+**Figure 01 — Résumé du scan OWASP ZAP après les corrections.**
+
+![Figure 01 - Résumé ZAP AFTER](screenshots/01-zap-after-summary.png)
+
+**Figure 02 — Alerte CSP résiduelle identifiée par OWASP ZAP.**
+
+![Figure 02 - Alerte CSP](screenshots/02-zap-after-csp-alert.png)
+
+**Figure 03 — Vérification des en-têtes HTTP de sécurité.**
+
+![Figure 03 - En-têtes HTTP](screenshots/03-security-headers.png)
+
+**Figure 04 — Vérification des attributs de sécurité du cookie de session.**
+
+![Figure 04 - Cookie sécurisé](screenshots/04-secure-cookie.png)
+
+### 10.2. Exécution du pipeline GitHub Actions
+
+**Figure 05-1 — Vue d'ensemble de l'exécution réussie du workflow DAST, avec les étapes du job.**
+
+![Figure 05-1 - Vue globale GitHub Actions](screenshots/figure05-1.png)
+
+**Figure 05-2 — Compilation et empaquetage de WebGoat avec Maven, avec le résultat BUILD SUCCESS.**
+
+![Figure 05-2 - Build Maven](screenshots/figure05-2.png)
+
+**Figure 05-3 — Construction de l'image Docker de WebGoat dans le pipeline CI.**
+
+![Figure 05-3 - Build Docker](screenshots/figure05-3.png)
+
+**Figure 05-4 — Exécution de l'analyse dynamique OWASP ZAP Baseline dans GitHub Actions.**
+
+![Figure 05-4 - Scan OWASP ZAP](screenshots/figure05-4.png)
+
+**Figure 05-5 — Publication et archivage du rapport ZAP comme artefact GitHub Actions.**
+
+![Figure 05-5 - Archivage du rapport](screenshots/figure05-5.png)
