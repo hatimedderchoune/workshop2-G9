@@ -78,9 +78,15 @@ jobs:
           else
             echo "OK : modification refusée"
           fi
-          echo "== État du HEALTHCHECK Docker =="
-          sleep 15
-          docker inspect --format '{{.State.Health.Status}}' w5-after
+          echo "== État du HEALTHCHECK Docker (attente jusqu'à 2 minutes) =="
+          for i in $(seq 1 24); do
+            st=$(docker inspect --format '{{.State.Health.Status}}' w5-after)
+            echo "état : $st"
+            if [ "$st" != "starting" ]; then break; fi
+            sleep 5
+          done
+          echo "Dernier contrôle du HEALTHCHECK :"
+          docker inspect --format '{{json .State.Health.Log}}' w5-after | python3 -c "import json,sys; l=json.load(sys.stdin); print(l[-1] if l else 'aucun contrôle')"
 
       - name: Scanner les images et les Dockerfile avec Trivy
         run: |
@@ -104,12 +110,13 @@ jobs:
 
           def vulns(v):
               d = json.load(open(f"{out}/image-{v}.json"))
-              c = {"os": collections.Counter(), "lib": collections.Counter()}
+              c = collections.defaultdict(collections.Counter)
               os_name = (d.get("Metadata", {}).get("OS") or {})
               for r in d.get("Results", []):
                   k = "os" if r.get("Class") == "os-pkgs" else "lib"
                   for x in r.get("Vulnerabilities") or []:
                       c[k][x["Severity"]] += 1
+                      c[k + "-fix" if x.get("FixedVersion") else k + "-nofix"]["n"] += 1
               return c, f"{os_name.get('Family','?')} {os_name.get('Name','')}"
 
           def config(v):
@@ -136,6 +143,12 @@ jobs:
               lines.append(f"| {s} | {vb['os'][s]} | {va['os'][s]} | {vb['lib'][s]} | {va['lib'][s]} |")
           lines.append(f"| **Total** | **{sum(vb['os'].values())}** | **{sum(va['os'].values())}** | "
                        f"**{sum(vb['lib'].values())}** | **{sum(va['lib'].values())}** |")
+          lines += ["", "### Correctifs disponibles", "",
+                    "| Partie | Image | Avec correctif disponible | Sans correctif disponible |",
+                    "|---|---|---|---|"]
+          for k, label in (("os", "Système"), ("lib", "Bibliothèques")):
+              for name, c in (("before", vb), ("after", va)):
+                  lines.append(f"| {label} | {name} | {c[k + '-fix']['n']} | {c[k + '-nofix']['n']} |")
           lines += ["", "### Mauvaises configurations du Dockerfile", "",
                     f"- before : **{len(cb)}** problème(s) / after : **{len(ca)}** problème(s)", "",
                     "| Image | Sévérité | ID | Problème |", "|---|---|---|---|"]
