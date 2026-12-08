@@ -1,0 +1,118 @@
+name: DAST - OWASP ZAP Baseline
+
+on:
+  push:
+    branches:
+      - workshop4-mouad
+  pull_request:
+    branches:
+      - workshop4
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zap-baseline:
+    name: Build WebGoat and scan with ZAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 25
+        uses: ./.github/actions/java-setup
+        with:
+          cache: maven
+
+      - name: Setup Maven
+        uses: stCarolas/setup-maven@v5
+        with:
+          maven-version: '3.9.9'
+
+      - name: Build WebGoat with Maven
+        run: mvn -B -ntp -DskipTests package
+
+      - name: Build Docker image
+        run: docker build -t webgoat:ci .
+
+      - name: Create Docker network
+        run: docker network create workshop4-net
+
+      - name: Start WebGoat
+        run: |
+          docker run -d \
+            --name webgoat-w4 \
+            --network workshop4-net \
+            -p 8080:8080 \
+            webgoat:ci
+
+      - name: Wait for WebGoat health
+        run: |
+          for i in $(seq 1 90); do
+            STATUS=$(docker inspect \
+              --format='{{.State.Health.Status}}' webgoat-w4 2>/dev/null || true)
+
+            echo "WebGoat status: $STATUS"
+
+            if [ "$STATUS" = "healthy" ]; then
+              echo "WebGoat is healthy."
+              exit 0
+            fi
+
+            sleep 5
+          done
+
+          echo "WebGoat did not become healthy."
+          docker logs webgoat-w4
+          exit 1
+
+      - name: Prepare ZAP report directory
+        run: |
+          mkdir -p reports/workshop4/ci-zap
+          chmod 777 reports/workshop4/ci-zap
+
+      - name: Run OWASP ZAP Baseline Scan
+        run: |
+          set +e
+
+          docker run --rm \
+            --network workshop4-net \
+            -v "$GITHUB_WORKSPACE/reports/workshop4/ci-zap:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+            -t http://webgoat-w4:8080/WebGoat/ \
+            --autooff \
+            -P 8080 \
+            -T 10 \
+            -m 1 \
+            -z "-silent" \
+            -r zap-after.html \
+            -J zap-after.json
+
+          ZAP_EXIT=$?
+          echo "ZAP exit code: $ZAP_EXIT"
+
+          if [ "$ZAP_EXIT" -eq 1 ] || [ "$ZAP_EXIT" -ge 3 ]; then
+            echo "ZAP scan failed or reported FAIL alerts."
+            exit 1
+          fi
+
+          echo "ZAP scan completed. Warnings are retained for review."
+
+      - name: Upload ZAP reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workshop4-zap-after
+          path: reports/workshop4/ci-zap/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Cleanup Docker resources
+        if: always()
+        run: |
+          docker rm -f webgoat-w4 || true
+          docker network rm workshop4-net || true
