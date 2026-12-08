@@ -27,10 +27,13 @@ jobs:
         with:
           cache: maven
 
+      - name: Setup Maven
+        uses: stCarolas/setup-maven@v5
+        with:
+          maven-version: '3.9.9'
+
       - name: Build WebGoat with Maven
-        run: |
-          chmod +x mvnw
-          ./mvnw -B -ntp -DskipTests package
+        run: mvn -B -ntp -DskipTests package
 
       - name: Build Docker image
         run: docker build -t webgoat:ci .
