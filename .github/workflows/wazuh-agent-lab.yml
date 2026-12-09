@@ -22,7 +22,7 @@ jobs:
   wazuh-lab:
     name: Laboratoire Wazuh
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Préparer la machine (réglage obligatoire pour le Wazuh Indexer)
@@ -131,17 +131,25 @@ jobs:
 
       - name: Attendre et récupérer les vulnérabilités (CVE) de l'agent
         run: |
-          Q='{"size":1000,"query":{"match":{"agent.name":"agent-ubuntu"}}}'
-          for i in $(seq 1 40); do
-            N=$(curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' \
-              "https://localhost:9200/wazuh-states-vulnerabilities-*/_count" -d '{"query":{"match":{"agent.name":"agent-ubuntu"}}}' \
+          # Au premier démarrage, le manager télécharge sa base de vulnérabilités (plusieurs centaines de Mo) :
+          # la première analyse peut prendre de 10 à 40 minutes.
+          IDX="https://localhost:9200/wazuh-states-vulnerabilities-*"
+          for i in $(seq 1 45); do
+            ALL=$(curl -sk -u "$INDEXER_AUTH" "$IDX/_count" \
               | python3 -c "import json,sys; print(json.load(sys.stdin).get('count',0))" 2>/dev/null || echo 0)
-            echo "Vulnérabilités indexées : $N"
-            if [ "$N" -gt 0 ]; then sleep 60; break; fi
-            sleep 30
+            AG=$(curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' "$IDX/_count" \
+              -d '{"query":{"term":{"agent.name":"agent-ubuntu"}}}' \
+              | python3 -c "import json,sys; print(json.load(sys.stdin).get('count',0))" 2>/dev/null || echo 0)
+            echo "minute $i : vulnérabilités indexées = $ALL (dont agent-ubuntu = $AG)"
+            if [ "$AG" -gt 0 ]; then sleep 90; break; fi
+            sleep 60
           done
-          curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' \
-            "https://localhost:9200/wazuh-states-vulnerabilities-*/_search" -d "$Q" > wazuh-out/vulnerabilities.json
+          echo "== Index présents dans l'indexer =="
+          curl -sk -u "$INDEXER_AUTH" "https://localhost:9200/_cat/indices/wazuh-*?v&s=index"
+          echo "== Journal du manager (module de détection des vulnérabilités) =="
+          docker exec "$MGR" grep -iE "vulnerability|content" /var/ossec/logs/ossec.log | tail -n 25 || true
+          curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' "$IDX/_search" \
+            -d '{"size":2000,"query":{"term":{"agent.name":"agent-ubuntu"}}}' > wazuh-out/vulnerabilities.json
           docker cp "$MGR":/var/ossec/logs/alerts/alerts.json wazuh-out/alerts.json
 
       - name: Résumé des résultats
