@@ -22,7 +22,7 @@ jobs:
   wazuh-lab:
     name: Laboratoire Wazuh
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
 
     steps:
       - name: Préparer la machine (réglage obligatoire pour le Wazuh Indexer)
@@ -129,25 +129,50 @@ jobs:
           docker cp "$MGR":/var/ossec/logs/alerts/alerts.json wazuh-out/alerts.json
           echo "Nombre total d'alertes : $(wc -l < wazuh-out/alerts.json)"
 
-      - name: Attendre et récupérer les vulnérabilités (CVE) de l'agent
+      - name: Attendre la fin de la mise à jour de la base de vulnérabilités
         run: |
-          # Au premier démarrage, le manager télécharge sa base de vulnérabilités (plusieurs centaines de Mo) :
-          # la première analyse peut prendre de 10 à 40 minutes.
+          # Run précédent : la base a mis environ 30 minutes à se mettre à jour
+          # ("Feed update process completed"). On attend ce message avant de chercher des CVE.
+          for i in $(seq 1 70); do
+            if docker exec "$MGR" grep -q "Feed update process completed" /var/ossec/logs/ossec.log; then
+              echo "Base de vulnérabilités à jour (après $i minute(s))"; break
+            fi
+            sleep 60
+          done
+          docker exec "$MGR" grep -iE "vulnerability-scanner|content_manager" /var/ossec/logs/ossec.log | tail -n 15 || true
+
+      - name: Relancer l'inventaire de l'agent puis récupérer les vulnérabilités (CVE)
+        run: |
+          # Redémarrer l'agent force un nouvel inventaire des paquets (syscollector),
+          # analysé cette fois avec une base de vulnérabilités complète.
+          docker exec wazuh-agent-ubuntu /var/ossec/bin/wazuh-control restart
           IDX="https://localhost:9200/wazuh-states-vulnerabilities-*"
-          for i in $(seq 1 45); do
-            ALL=$(curl -sk -u "$INDEXER_AUTH" "$IDX/_count" \
-              | python3 -c "import json,sys; print(json.load(sys.stdin).get('count',0))" 2>/dev/null || echo 0)
+          for i in $(seq 1 25); do
             AG=$(curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' "$IDX/_count" \
               -d '{"query":{"term":{"agent.name":"agent-ubuntu"}}}' \
               | python3 -c "import json,sys; print(json.load(sys.stdin).get('count',0))" 2>/dev/null || echo 0)
-            echo "minute $i : vulnérabilités indexées = $ALL (dont agent-ubuntu = $AG)"
+            echo "minute $i : vulnérabilités de agent-ubuntu = $AG"
             if [ "$AG" -gt 0 ]; then sleep 90; break; fi
             sleep 60
           done
-          echo "== Index présents dans l'indexer =="
-          curl -sk -u "$INDEXER_AUTH" "https://localhost:9200/_cat/indices/wazuh-*?v&s=index"
-          echo "== Journal du manager (module de détection des vulnérabilités) =="
-          docker exec "$MGR" grep -iE "vulnerability|content" /var/ossec/logs/ossec.log | tail -n 25 || true
+
+          echo "== Diagnostic 1 : paquets inventoriés par machine =="
+          curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' \
+            "https://localhost:9200/wazuh-states-inventory-packages-*/_search" \
+            -d '{"size":0,"aggs":{"par_agent":{"terms":{"field":"agent.name"}}}}' \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('aggregations', d))" || true
+          echo "== Diagnostic 2 : systèmes inventoriés =="
+          curl -sk -u "$INDEXER_AUTH" "https://localhost:9200/wazuh-states-inventory-system-*/_search?size=5" \
+            | python3 -c "import json,sys; [print(h['_source'].get('agent',{}).get('name'), h['_source'].get('host',{}).get('os',{})) for h in json.load(sys.stdin)['hits']['hits']]" || true
+          echo "== Diagnostic 3 : vulnérabilités par machine =="
+          curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' "$IDX/_search" \
+            -d '{"size":0,"aggs":{"par_agent":{"terms":{"field":"agent.name"}}}}' \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('aggregations', d))" || true
+          echo "== Diagnostic 4 : journal de l'agent (syscollector) =="
+          docker exec wazuh-agent-ubuntu grep -iE "syscollector|error|warn" /var/ossec/logs/ossec.log | tail -n 20 || true
+          echo "== Diagnostic 5 : journal du manager =="
+          docker exec "$MGR" grep -iE "vulnerability|syscollector|inventory" /var/ossec/logs/ossec.log | tail -n 25 || true
+
           curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' "$IDX/_search" \
             -d '{"size":2000,"query":{"term":{"agent.name":"agent-ubuntu"}}}' > wazuh-out/vulnerabilities.json
           docker cp "$MGR":/var/ossec/logs/alerts/alerts.json wazuh-out/alerts.json
