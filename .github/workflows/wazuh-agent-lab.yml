@@ -1,0 +1,246 @@
+# Workshop 6 - Hatim : laboratoire Wazuh automatisé
+# 1. déploie Wazuh (single-node, même version que le déploiement d'Abdelouahab) ;
+# 2. connecte un agent dans un conteneur Ubuntu (machine surveillée) ;
+# 3. génère deux événements de sécurité : force brute SSH et élévation de privilèges (sudo) ;
+# 4. récupère les alertes et les vulnérabilités (CVE) détectées, et publie un résumé + les fichiers.
+
+name: Wazuh - agent, attaques et vulnérabilités
+
+on:
+  push:
+    branches: [workshop6-hatim]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WAZUH_VERSION: "v4.14.11"
+  INDEXER_AUTH: "admin:SecretPassword"
+
+jobs:
+  wazuh-lab:
+    name: Laboratoire Wazuh
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+
+    steps:
+      - name: Préparer la machine (réglage obligatoire pour le Wazuh Indexer)
+        run: |
+          sudo sysctl -w vm.max_map_count=262144
+          free -h
+
+      - name: Télécharger Wazuh et générer les certificats
+        run: |
+          git clone --depth 1 -b "$WAZUH_VERSION" https://github.com/wazuh/wazuh-docker.git wazuh-docker
+          cd wazuh-docker/single-node
+          docker compose -f generate-indexer-certs.yml run --rm generator
+
+      - name: Démarrer Wazuh (manager, indexer, dashboard)
+        working-directory: wazuh-docker/single-node
+        run: |
+          docker compose up -d
+          echo "Attente de l'indexer..."
+          for i in $(seq 1 60); do
+            if curl -skf -u "$INDEXER_AUTH" https://localhost:9200 >/dev/null; then echo "Indexer prêt"; break; fi
+            sleep 10
+          done
+          MGR=$(docker compose ps -q wazuh.manager)
+          NET=$(docker inspect "$MGR" --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}')
+          echo "MGR=$MGR" >> "$GITHUB_ENV"
+          echo "NET=$NET" >> "$GITHUB_ENV"
+          echo "Attente du manager..."
+          for i in $(seq 1 30); do
+            if docker exec "$MGR" /var/ossec/bin/wazuh-control status | grep -q "wazuh-analysisd is running"; then echo "Manager prêt"; break; fi
+            sleep 10
+          done
+          docker compose ps
+          docker exec "$MGR" /var/ossec/bin/wazuh-control info
+
+      - name: Créer la machine surveillée (conteneur Ubuntu + SSH + sudo)
+        run: |
+          docker run -d --name wazuh-agent-ubuntu --hostname agent-ubuntu \
+            --network "$NET" -p 2222:22 ubuntu:24.04 sleep infinity
+          docker exec wazuh-agent-ubuntu bash -c '
+            set -e
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+              curl gnupg lsb-release openssh-server rsyslog sudo > /dev/null
+            rsyslogd || true
+            service ssh start
+            useradd -m -s /bin/bash stagiaire
+            echo "stagiaire:Stagiaire2026!" | chpasswd
+            usermod -aG sudo stagiaire
+            echo "Machine prête"'
+
+      - name: Installer et connecter l'agent Wazuh
+        run: |
+          VER="${WAZUH_VERSION#v}"
+          echo "Version de l'agent installée (identique au manager) : $VER"
+          docker exec -e VER="$VER" wazuh-agent-ubuntu bash -c '
+            set -e
+            curl -s https://packages.wazuh.com/key/GPG-KEY-WAZUH | gpg --no-default-keyring \
+              --keyring gnupg-ring:/usr/share/keyrings/wazuh.gpg --import
+            chmod 644 /usr/share/keyrings/wazuh.gpg
+            echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" \
+              > /etc/apt/sources.list.d/wazuh.list
+            apt-get update -qq
+            WAZUH_MANAGER="wazuh.manager" WAZUH_AGENT_NAME="agent-ubuntu" \
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "wazuh-agent=${VER}-1" > /dev/null
+            cat >> /var/ossec/etc/ossec.conf <<EOF
+          <ossec_config>
+            <localfile>
+              <log_format>syslog</log_format>
+              <location>/var/log/auth.log</location>
+            </localfile>
+          </ossec_config>
+          EOF
+            /var/ossec/bin/wazuh-control start'
+          echo "Attente de la connexion de l'agent..."
+          for i in $(seq 1 30); do
+            if docker exec "$MGR" /var/ossec/bin/agent_control -l | grep -q "agent-ubuntu.*Active"; then break; fi
+            sleep 10
+          done
+          docker exec "$MGR" /var/ossec/bin/agent_control -l
+
+      - name: Attaque 1 - force brute SSH (utilisateurs inexistants)
+        run: |
+          sleep 30
+          for i in $(seq 1 12); do
+            ssh -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+              -o ConnectTimeout=5 "pirate$i@localhost" exit || true
+          done
+          echo "Extrait de /var/log/auth.log :"
+          docker exec wazuh-agent-ubuntu tail -n 6 /var/log/auth.log
+
+      - name: Attaque 2 - élévation de privilèges (sudo)
+        run: |
+          for i in 1 2 3; do
+            docker exec wazuh-agent-ubuntu su - stagiaire -c "echo mauvais | sudo -S ls /root" || true
+          done
+          docker exec wazuh-agent-ubuntu su - stagiaire -c "echo 'Stagiaire2026!' | sudo -S ls /root" || true
+          echo "Extrait de /var/log/auth.log :"
+          docker exec wazuh-agent-ubuntu tail -n 8 /var/log/auth.log
+
+      - name: Récupérer les alertes
+        run: |
+          sleep 60
+          mkdir -p wazuh-out
+          docker cp "$MGR":/var/ossec/logs/alerts/alerts.json wazuh-out/alerts.json
+          echo "Nombre total d'alertes : $(wc -l < wazuh-out/alerts.json)"
+
+      - name: Attendre la fin de la mise à jour de la base de vulnérabilités
+        run: |
+          # Run précédent : la base a mis environ 30 minutes à se mettre à jour
+          # ("Feed update process completed"). On attend ce message avant de chercher des CVE.
+          for i in $(seq 1 70); do
+            if docker exec "$MGR" grep -q "Feed update process completed" /var/ossec/logs/ossec.log; then
+              echo "Base de vulnérabilités à jour (après $i minute(s))"; break
+            fi
+            sleep 60
+          done
+          docker exec "$MGR" grep -iE "vulnerability-scanner|content_manager" /var/ossec/logs/ossec.log | tail -n 15 || true
+
+      - name: Relancer l'inventaire de l'agent puis récupérer les vulnérabilités (CVE)
+        run: |
+          # Redémarrer l'agent force un nouvel inventaire des paquets (syscollector),
+          # analysé cette fois avec une base de vulnérabilités complète.
+          docker exec wazuh-agent-ubuntu /var/ossec/bin/wazuh-control restart
+          IDX="https://localhost:9200/wazuh-states-vulnerabilities-*"
+          for i in $(seq 1 25); do
+            AG=$(curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' "$IDX/_count" \
+              -d '{"query":{"term":{"agent.name":"agent-ubuntu"}}}' \
+              | python3 -c "import json,sys; print(json.load(sys.stdin).get('count',0))" 2>/dev/null || echo 0)
+            echo "minute $i : vulnérabilités de agent-ubuntu = $AG"
+            if [ "$AG" -gt 0 ]; then sleep 90; break; fi
+            sleep 60
+          done
+
+          echo "== Diagnostic 1 : paquets inventoriés par machine =="
+          curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' \
+            "https://localhost:9200/wazuh-states-inventory-packages-*/_search" \
+            -d '{"size":0,"aggs":{"par_agent":{"terms":{"field":"agent.name"}}}}' \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('aggregations', d))" || true
+          echo "== Diagnostic 2 : systèmes inventoriés =="
+          curl -sk -u "$INDEXER_AUTH" "https://localhost:9200/wazuh-states-inventory-system-*/_search?size=5" \
+            | python3 -c "import json,sys; [print(h['_source'].get('agent',{}).get('name'), h['_source'].get('host',{}).get('os',{})) for h in json.load(sys.stdin)['hits']['hits']]" || true
+          echo "== Diagnostic 3 : vulnérabilités par machine =="
+          curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' "$IDX/_search" \
+            -d '{"size":0,"aggs":{"par_agent":{"terms":{"field":"agent.name"}}}}' \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('aggregations', d))" || true
+          echo "== Diagnostic 4 : journal de l'agent (syscollector) =="
+          docker exec wazuh-agent-ubuntu grep -iE "syscollector|error|warn" /var/ossec/logs/ossec.log | tail -n 20 || true
+          echo "== Diagnostic 5 : journal du manager =="
+          docker exec "$MGR" grep -iE "vulnerability|syscollector|inventory" /var/ossec/logs/ossec.log | tail -n 25 || true
+
+          curl -sk -u "$INDEXER_AUTH" -H 'Content-Type: application/json' "$IDX/_search" \
+            -d '{"size":2000,"query":{"term":{"agent.name":"agent-ubuntu"}}}' > wazuh-out/vulnerabilities.json
+          docker cp "$MGR":/var/ossec/logs/alerts/alerts.json wazuh-out/alerts.json
+
+      - name: Résumé des résultats
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import json, os, collections
+          out = "wazuh-out"
+          lines = ["## Wazuh - résultats du laboratoire", ""]
+
+          alerts = []
+          if os.path.exists(f"{out}/alerts.json"):
+              for l in open(f"{out}/alerts.json", encoding="utf-8"):
+                  l = l.strip()
+                  if l:
+                      try:
+                          alerts.append(json.loads(l))
+                      except ValueError:
+                          pass
+          agent = [a for a in alerts if a.get("agent", {}).get("name") == "agent-ubuntu"]
+          lines.append(f"- Alertes au total : **{len(alerts)}** (dont **{len(agent)}** pour l'agent `agent-ubuntu`)")
+          lines += ["", "### Alertes de l'agent par règle", "",
+                    "| Règle | Niveau | Description | Nombre | MITRE ATT&CK |", "|---|---|---|---|---|"]
+          c = collections.Counter()
+          info = {}
+          for a in agent:
+              r = a["rule"]
+              c[r["id"]] += 1
+              mitre = r.get("mitre", {})
+              info[r["id"]] = (r["level"], r["description"], ", ".join(mitre.get("id", [])) + (" " + ", ".join(mitre.get("technique", [])) if mitre else ""))
+          for rid, n in sorted(c.items(), key=lambda x: -info[x[0]][0]):
+              lvl, desc, m = info[rid]
+              lines.append(f"| {rid} | {lvl} | {desc} | {n} | {m} |")
+
+          vulns = []
+          if os.path.exists(f"{out}/vulnerabilities.json"):
+              try:
+                  vulns = [h["_source"] for h in json.load(open(f"{out}/vulnerabilities.json")).get("hits", {}).get("hits", [])]
+              except ValueError:
+                  pass
+          sev = collections.Counter(v.get("vulnerability", {}).get("severity", "?") for v in vulns)
+          lines += ["", f"### Vulnérabilités de l'agent : **{len(vulns)}**", "",
+                    "| Sévérité | Nombre |", "|---|---|"]
+          for s in ("Critical", "High", "Medium", "Low"):
+              lines.append(f"| {s} | {sev.get(s, 0)} |")
+
+          def score(v):
+              try:
+                  return float(v["vulnerability"]["score"]["base"])
+              except (KeyError, TypeError, ValueError):
+                  return 0.0
+          lines += ["", "### Les 10 vulnérabilités les plus graves", "",
+                    "| CVE | Sévérité | Score | Paquet | Version installée |", "|---|---|---|---|---|"]
+          for v in sorted(vulns, key=score, reverse=True)[:10]:
+              vv, p = v.get("vulnerability", {}), v.get("package", {})
+              lines.append(f"| {vv.get('id')} | {vv.get('severity')} | {score(v)} | {p.get('name')} | {p.get('version')} |")
+
+          text = "\n".join(lines) + "\n"
+          print(text)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(text)
+          open(f"{out}/resume.md", "w", encoding="utf-8").write(text)
+          EOF
+
+      - name: Publier les fichiers (artefact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wazuh-resultats
+          path: wazuh-out/
