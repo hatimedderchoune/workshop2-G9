@@ -1,0 +1,72 @@
+name: "Workshop 5 - Trivy Docker Image Scan"
+
+on:
+  pull_request:
+    branches: [workshop5]
+  push:
+    branches:
+      - workshop5
+      - workshop5-mouad
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-scan:
+    name: Build and scan WebGoat image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Java 25
+        uses: ./.github/actions/java-setup
+        with:
+          cache: maven
+
+      - name: Build WebGoat with Maven
+        run: ./mvnw -B -ntp -DskipTests package
+
+      - name: Build Docker image
+        run: docker build --pull -t webgoat:ci .
+
+      - name: Prepare Trivy cache
+        run: mkdir -p "$HOME/.cache/trivy"
+
+      - name: Generate Trivy JSON report
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/" \
+            -v "$PWD:/work" \
+            aquasec/trivy:0.77.0 \
+            image --image-src docker \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --exit-code 0 \
+            --format json \
+            --output /work/trivy-report.json \
+            webgoat:ci
+
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-security-report
+          path: trivy-report.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Fail on HIGH or CRITICAL vulnerabilities
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/" \
+            aquasec/trivy:0.77.0 \
+            image --image-src docker \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            webgoat:ci
